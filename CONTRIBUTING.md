@@ -55,10 +55,10 @@ pnpm install
 pnpm dev
 ```
 
-The frontend dev server runs on port 4173. You can point it at any backend (including the demo instance) by creating `frontend/.env.local`:
+The frontend dev server runs on port 4173. You can point it at any backend (including the demo instance) by copying `frontend/.env.local.example` to `frontend/.env.local` and setting `DEV_PROXY` to the backend's base URL (without an `/api/v1` or `/api/v2` suffix — the dev server proxies `/api` requests to it):
 
 ```
-VITE_API_URL=http://localhost:3456/api/v1
+DEV_PROXY=http://localhost:3456
 ```
 
 ### Running Tests
