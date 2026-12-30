@@ -26,6 +26,7 @@ import (
 	datemath "github.com/jszwedko/go-datemath"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"xorm.io/builder"
 )
 
 func TestParseFilter(t *testing.T) {
@@ -544,6 +545,61 @@ func TestZeroDateFilterBoundary(t *testing.T) {
 			assert.False(t, got.Before(time.Time{}), "boundary %s must not predate the zero date, got %s", filter, got)
 		})
 	}
+}
+
+// A date boundary must be bound in the format the column stores
+// ("2027-01-01 00:00:00"), not as a time.Time: the SQLite driver sends the
+// latter as "2027-01-01 00:00:00+00:00" and SQLite compares the two as
+// strings, so a task due exactly at the boundary matched `<` and missed
+// `>=` and `=`.
+func TestGetFilterCondDateBoundary(t *testing.T) {
+	boundary := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	for _, comparator := range []taskFilterComparator{
+		taskFilterComparatorEquals,
+		taskFilterComparatorNotEquals,
+		taskFilterComparatorGreater,
+		taskFilterComparatorGreateEquals,
+		taskFilterComparatorLess,
+		taskFilterComparatorLessEquals,
+	} {
+		cond, err := getFilterCond(&taskFilter{
+			field:      "due_date",
+			comparator: comparator,
+			value:      boundary,
+		}, false)
+		require.NoError(t, err)
+
+		_, args, err := builder.ToSQL(cond)
+		require.NoError(t, err)
+		assert.Equal(t, []interface{}{"2027-01-01 00:00:00"}, args)
+	}
+
+	t.Run("in list", func(t *testing.T) {
+		cond, err := getFilterCond(&taskFilter{
+			field:      "due_date",
+			comparator: taskFilterComparatorIn,
+			value:      []interface{}{boundary, boundary.AddDate(0, 0, 1)},
+		}, false)
+		require.NoError(t, err)
+
+		_, args, err := builder.ToSQL(cond)
+		require.NoError(t, err)
+		assert.Equal(t, []interface{}{"2027-01-01 00:00:00", "2027-01-02 00:00:00"}, args)
+	})
+
+	t.Run("fractional seconds are kept", func(t *testing.T) {
+		cond, err := getFilterCond(&taskFilter{
+			field:      "due_date",
+			comparator: taskFilterComparatorLess,
+			value:      boundary.Add(1500 * time.Millisecond),
+		}, false)
+		require.NoError(t, err)
+
+		_, args, err := builder.ToSQL(cond)
+		require.NoError(t, err)
+		assert.Equal(t, []interface{}{"2027-01-01 00:00:01.5"}, args)
+	})
 }
 
 func errWithin(t *testing.T, d time.Duration, fn func() error) error {
