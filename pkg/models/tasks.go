@@ -295,32 +295,55 @@ func (t *Task) ReadAll(_ *xorm.Session, _ web.Auth, _ string, _ int, _ int) (res
 	return nil, 0, 0, nil
 }
 
+// Date columns hold a naive UTC timestamp ("2027-01-01 00:00:00"). Binding a
+// time.Time instead makes the SQLite driver send "2027-01-01 00:00:00+00:00",
+// and SQLite then compares the two as strings: the stored value sorts before
+// the bound one, so a task due exactly at the boundary matches `<` and misses
+// `>=` and `=`. Format the boundary the way the column stores it, like the
+// reminder queries already do with dbTimeFormat. The fractional part is kept
+// (and dropped when zero) so sub-second boundaries stay exact.
+func formatDateFilterValue(value interface{}) interface{} {
+	switch v := value.(type) {
+	case time.Time:
+		return v.UTC().Format(dbTimeFormat + ".999999999")
+	case []interface{}:
+		formatted := make([]interface{}, len(v))
+		for i, item := range v {
+			formatted[i] = formatDateFilterValue(item)
+		}
+		return formatted
+	default:
+		return value
+	}
+}
+
 func getFilterCond(f *taskFilter, includeNulls bool) (cond builder.Cond, err error) {
 	field := f.field
+	value := formatDateFilterValue(f.value)
 
 	switch f.comparator {
 	case taskFilterComparatorEquals:
-		cond = &builder.Eq{field: f.value}
+		cond = &builder.Eq{field: value}
 	case taskFilterComparatorNotEquals:
-		cond = &builder.Neq{field: f.value}
+		cond = &builder.Neq{field: value}
 	case taskFilterComparatorGreater:
-		cond = &builder.Gt{field: f.value}
+		cond = &builder.Gt{field: value}
 	case taskFilterComparatorGreateEquals:
-		cond = &builder.Gte{field: f.value}
+		cond = &builder.Gte{field: value}
 	case taskFilterComparatorLess:
-		cond = &builder.Lt{field: f.value}
+		cond = &builder.Lt{field: value}
 	case taskFilterComparatorLessEquals:
-		cond = &builder.Lte{field: f.value}
+		cond = &builder.Lte{field: value}
 	case taskFilterComparatorLike:
-		val, is := f.value.(string)
+		val, is := value.(string)
 		if !is {
-			return nil, ErrInvalidTaskFilterValue{Field: field, Value: f.value}
+			return nil, ErrInvalidTaskFilterValue{Field: field, Value: value}
 		}
 		cond = &builder.Like{field, "%" + val + "%"}
 	case taskFilterComparatorIn:
-		cond = builder.In(field, f.value)
+		cond = builder.In(field, value)
 	case taskFilterComparatorNotIn:
-		cond = builder.NotIn(field, f.value)
+		cond = builder.NotIn(field, value)
 	case taskFilterComparatorInvalid:
 		// Nothing to do
 	}
